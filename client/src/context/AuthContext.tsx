@@ -11,7 +11,6 @@ interface User {
 interface AuthContextType {
   user: User | null;
   login: (email: string, password: string) => Promise<boolean>;
-  signup: (name: string, email: string, password: string, role: 'admin' | 'developer') => Promise<boolean>;
   logout: () => void;
   isLoading: boolean;
   isAuthenticated: boolean;
@@ -73,38 +72,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
   };
 
-  const signup = async (name: string, email: string, password: string, role: 'admin' | 'developer'): Promise<boolean> => {
-    setIsLoading(true);
-    
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/auth/signup`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ name, email, password, role }),
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        localStorage.setItem('authToken', data.token);
-        localStorage.setItem('userData', JSON.stringify(data.user));
-        setUser(data.user);
-        setIsLoading(false);
-        return true;
-      } else {
-        const errorData = await response.json();
-        console.error('Signup error:', errorData.message);
-        setIsLoading(false);
-        return false;
-      }
-    } catch (error) {
-      console.error('Signup error:', error);
-      setIsLoading(false);
-      return false;
-    }
-  };
-
   const logout = () => {
     localStorage.removeItem('authToken');
     localStorage.removeItem('userData');
@@ -114,7 +81,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const value: AuthContextType = {
     user,
     login,
-    signup,
     logout,
     isLoading,
     isAuthenticated: !!user
