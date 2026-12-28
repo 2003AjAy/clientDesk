@@ -6,4 +6,5 @@ client/build
 server/build
 
 # Env
-./server/.env
+# Never commit secrets; copy .env.example instead
+.env

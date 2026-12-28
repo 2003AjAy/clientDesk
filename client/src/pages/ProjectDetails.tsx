@@ -15,10 +15,13 @@ import {
 } from '../utils/api';
 import { ArrowLeft, User, Mail, Phone, Calendar, FileText, Settings, Briefcase, Star } from 'lucide-react';
 import { ProjectNote, ProjectTimelineItem } from '../types/Project';
+import { useAuth } from '../context/AuthContext';
 
 export const ProjectDetail: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
   const [project, setProject] = useState<any>(null);
   const [notes, setNotes] = useState<ProjectNote[]>([]);
   const [timeline, setTimeline] = useState<ProjectTimelineItem[]>([]);
@@ -284,6 +287,7 @@ export const ProjectDetail: React.FC = () => {
                     <label htmlFor="status-select" className="block text-sm font-semibold text-gray-700 mb-3">
                       Update Status
                     </label>
+                    {isAdmin ? (
                     <select
                       id="status-select"
                       value={project.status}
@@ -294,6 +298,9 @@ export const ProjectDetail: React.FC = () => {
                       <option value="In Progress">In Progress</option>
                       <option value="Completed">Completed</option>
                     </select>
+                    ) : (
+                      <p className="text-sm text-gray-500">Only admins can change the project status.</p>
+                    )}
                   </div>
 
                   <div className="pt-6 border-t border-gray-200">

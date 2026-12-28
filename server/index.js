@@ -7,12 +7,42 @@ const app = express();
 const PORT = process.env.PORT || 5000;
 const pool = require('./db');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key';
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) {
+  console.error('JWT_SECRET is not set. Refusing to start without a signing secret.');
+  process.exit(1);
+}
+
+// Verify the Bearer token and attach its payload ({ userId, email, role }) to req.user.
+const authenticateToken = (req, res, next) => {
+  const authHeader = req.headers['authorization'];
+  const token = authHeader && authHeader.split(' ')[1];
+
+  if (!token) {
+    return res.status(401).json({ message: 'Access token required' });
+  }
+
+  jwt.verify(token, JWT_SECRET, (err, user) => {
+    if (err) {
+      return res.status(401).json({ message: 'Invalid or expired token' });
+    }
+    req.user = user;
+    next();
+  });
+};
+
+// Allow the request only if the authenticated user has one of the given roles.
+const requireRole = (...roles) => (req, res, next) => {
+  if (!req.user || !roles.includes(req.user.role)) {
+    return res.status(403).json({ message: 'You do not have permission to do this' });
+  }
+  next();
+};
 
 app.use(cors());
 app.use(express.json());
 
-// Placeholder endpoint for form submissions
+// Public endpoint: clients submit inquiries without an account.
 app.post('/api/submit', async (req, res) => {
   const { name, email, phone, projectType, requirements, date } = req.body;
   try {
@@ -28,7 +58,7 @@ app.post('/api/submit', async (req, res) => {
 });
 
 // Fetch all inquiries as projects
-app.get('/api/projects', async (req, res) => {
+app.get('/api/projects', authenticateToken, async (req, res) => {
   try {
     const result = await pool.query('SELECT * FROM inquiries ORDER BY date DESC');
     
@@ -70,7 +100,7 @@ app.get('/api/projects', async (req, res) => {
 });
 
 // Fetch a single inquiry/project by ID
-app.get('/api/projects/:id', async (req, res) => {
+app.get('/api/projects/:id', authenticateToken, async (req, res) => {
   const { id } = req.params;
   try {
     const result = await pool.query('SELECT * FROM inquiries WHERE id = $1', [id]);
@@ -113,7 +143,7 @@ app.get('/api/projects/:id', async (req, res) => {
 });
 
 // Delete a project by ID
-app.delete('/api/projects/:id', async (req, res) => {
+app.delete('/api/projects/:id', authenticateToken, requireRole('admin'), async (req, res) => {
   const { id } = req.params;
   try {
     const result = await pool.query('DELETE FROM inquiries WHERE id = $1 RETURNING *', [id]);
@@ -128,7 +158,7 @@ app.delete('/api/projects/:id', async (req, res) => {
 });
 
 // Get project notes
-app.get('/api/projects/:id/notes', async (req, res) => {
+app.get('/api/projects/:id/notes', authenticateToken, async (req, res) => {
   const { id } = req.params;
   try {
     const result = await pool.query('SELECT * FROM project_notes WHERE project_id = $1 ORDER BY timestamp DESC', [id]);
@@ -140,7 +170,7 @@ app.get('/api/projects/:id/notes', async (req, res) => {
 });
 
 // Add project note
-app.post('/api/projects/:id/notes', async (req, res) => {
+app.post('/api/projects/:id/notes', authenticateToken, async (req, res) => {
   const { id } = req.params;
   const { content } = req.body;
   try {
@@ -156,7 +186,7 @@ app.post('/api/projects/:id/notes', async (req, res) => {
 });
 
 // Get project timeline
-app.get('/api/projects/:id/timeline', async (req, res) => {
+app.get('/api/projects/:id/timeline', authenticateToken, async (req, res) => {
   const { id } = req.params;
   try {
     const result = await pool.query('SELECT * FROM project_timeline WHERE project_id = $1 ORDER BY date ASC', [id]);
@@ -168,7 +198,7 @@ app.get('/api/projects/:id/timeline', async (req, res) => {
 });
 
 // Add project timeline item
-app.post('/api/projects/:id/timeline', async (req, res) => {
+app.post('/api/projects/:id/timeline', authenticateToken, async (req, res) => {
   const { id } = req.params;
   const { title, description } = req.body;
   try {
@@ -184,7 +214,7 @@ app.post('/api/projects/:id/timeline', async (req, res) => {
 });
 
 // Update project timeline item status
-app.put('/api/projects/:id/timeline/:taskId', async (req, res) => {
+app.put('/api/projects/:id/timeline/:taskId', authenticateToken, async (req, res) => {
   const { id, taskId } = req.params;
   const { status } = req.body;
   try {
@@ -222,7 +252,7 @@ app.put('/api/projects/:id/timeline/:taskId', async (req, res) => {
 });
 
 // Update project status
-app.put('/api/projects/:id/status', async (req, res) => {
+app.put('/api/projects/:id/status', authenticateToken, requireRole('admin'), async (req, res) => {
   const { id } = req.params;
   const { status } = req.body;
   try {
@@ -242,9 +272,15 @@ app.put('/api/projects/:id/status', async (req, res) => {
 
 // Authentication endpoints
 
-// User signup
-app.post('/api/auth/signup', async (req, res) => {
-  const { name, email, password, role } = req.body;
+// Create a team account. Admin only: there is no public self-signup.
+app.post('/api/auth/signup', authenticateToken, requireRole('admin'), async (req, res) => {
+  const { name, email, password } = req.body;
+  // Only the two known roles are accepted; anything else becomes developer.
+  const role = req.body.role === 'admin' ? 'admin' : 'developer';
+
+  if (!name || !email || !password) {
+    return res.status(400).json({ message: 'Name, email and password are required' });
+  }
   
   try {
     // Check if user already exists
@@ -265,13 +301,6 @@ app.post('/api/auth/signup', async (req, res) => {
 
     const user = result.rows[0];
     
-    // Generate JWT token
-    const token = jwt.sign(
-      { userId: user.id, email: user.email, role: user.role },
-      JWT_SECRET,
-      { expiresIn: '24h' }
-    );
-
     res.status(201).json({
       message: 'User created successfully',
       user: {
@@ -279,8 +308,7 @@ app.post('/api/auth/signup', async (req, res) => {
         name: user.name,
         email: user.email,
         role: user.role
-      },
-      token
+      }
     });
   } catch (error) {
     console.error('Signup error:', error);
@@ -329,24 +357,6 @@ app.post('/api/auth/login', async (req, res) => {
     res.status(500).json({ message: 'Failed to login' });
   }
 });
-
-// Middleware to verify JWT token
-const authenticateToken = (req, res, next) => {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
-
-  if (!token) {
-    return res.status(401).json({ message: 'Access token required' });
-  }
-
-  jwt.verify(token, JWT_SECRET, (err, user) => {
-    if (err) {
-      return res.status(403).json({ message: 'Invalid or expired token' });
-    }
-    req.user = user;
-    next();
-  });
-};
 
 // Protected route example
 app.get('/api/auth/me', authenticateToken, (req, res) => {
